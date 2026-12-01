@@ -15,7 +15,11 @@ import type {
 } from "../shared/types";
 import { normalizeWhitespace, uniqueBy } from "../shared/utils";
 
+const UNIT_SELECTOR = '[data-chatgpt-search-unit-key$=":user"], [data-chatgpt-search-unit-key$=":assistant"]';
+const LIST_SELECTOR = '[data-conversation-transcript] > li[data-message-role="user"], [data-conversation-transcript] > li[data-message-role="assistant"]';
 const TURN_SELECTORS = [
+  UNIT_SELECTOR,
+  LIST_SELECTOR,
   "#thread [data-turn-id][data-turn]",
   '[data-testid^="conversation-turn-"]',
   "[data-turn-id][data-turn]",
@@ -23,6 +27,8 @@ const TURN_SELECTORS = [
   '[data-turn="assistant"]'
 ];
 const ROLE_SELECTORS = [
+  '[data-message-role="user"]',
+  '[data-message-role="assistant"]',
   "[data-message-author-role]",
   '[data-role="user"]',
   '[data-role="assistant"]',
@@ -57,6 +63,9 @@ function roleFor(turn: HTMLElement, roleNode: HTMLElement | null): "user" | "ass
   const raw = roleNode?.dataset.messageAuthorRole
     || roleNode?.getAttribute("data-role")
     || roleNode?.getAttribute("data-message-author")
+    || roleNode?.getAttribute("data-message-role")
+    || turn.getAttribute("data-message-role")
+    || turn.getAttribute("data-chatgpt-search-unit-key")?.split(":").pop()
     || turn.dataset.turn
     || turn.getAttribute("data-turn")
     || "unknown";
@@ -64,7 +73,7 @@ function roleFor(turn: HTMLElement, roleNode: HTMLElement | null): "user" | "ass
 }
 
 function getScrollRoot(probe?: HTMLElement | null): HTMLElement {
-  const explicit = document.querySelector("[data-scroll-root]") as HTMLElement | null;
+  const explicit = probe?.closest("[data-app-action-timeline-scroll], [data-scroll-root], [data-swipable-detail-body]") as HTMLElement | null;
   if (explicit) return explicit;
   for (let el: HTMLElement | null = probe || null; el; el = el.parentElement) {
     const style = getComputedStyle(el);
@@ -339,6 +348,16 @@ function collectDetails(turn: HTMLElement, primaryRoot: Element, expandedElement
   return uniqueBy(results, (item) => `${item.type}:${item.title}:${item.text.slice(0, 100)}`);
 }
 
+function modernMessageId(turn: HTMLElement): string | null {
+  if (turn.matches(LIST_SELECTOR)) return turn.id || null;
+  if (turn.matches(UNIT_SELECTOR)) {
+    const selection = turn.querySelector("[data-chatgpt-selection-message-id]")?.getAttribute("data-chatgpt-selection-message-id");
+    const ids = turn.getAttribute("data-chatgpt-search-message-ids")?.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/gi) || [];
+    return selection || ids[0] || null;
+  }
+  return null;
+}
+
 function turnIndex(turn: HTMLElement, fallback: number): number {
   const marker = turn.dataset.testid || turn.getAttribute("data-testid") || "";
   const match = marker.match(/conversation-turn-(\d+)/i);
@@ -350,7 +369,10 @@ async function extractTurn(turn: HTMLElement, index: number, options: Extraction
   const role = roleFor(turn, roleNode);
   if (role === "unknown") return null;
   const messageRoot = roleNode || turn;
-  const primaryRoot = messageRoot.querySelector(".markdown")
+  const modern = turn.matches(UNIT_SELECTOR) || turn.matches(LIST_SELECTOR);
+  const primaryRoot = (modern && role === "user" ? messageRoot.querySelector("[data-user-message-copy], [data-user-message-bubble]") : null)
+    || (modern && role === "assistant" ? messageRoot.querySelector("[data-assistant-markdown-root], [data-assistant-markdown], [data-markdown-text-style]") : null)
+    || messageRoot.querySelector(".markdown")
     || messageRoot.querySelector(".prose")
     || messageRoot.querySelector('[data-testid="collapsible-user-message-content"]')
     || messageRoot.querySelector(".whitespace-pre-wrap")
@@ -360,7 +382,7 @@ async function extractTurn(turn: HTMLElement, index: number, options: Extraction
   try {
     const clone = sanitizedClone(primaryRoot);
     const markdown = blocksToMarkdown(clone);
-    const text = normalizeWhitespace((primaryRoot as HTMLElement).innerText || primaryRoot.textContent || "");
+    const text = normalizeWhitespace(modern ? clone.textContent || "" : (primaryRoot as HTMLElement).innerText || primaryRoot.textContent || "");
     const links = collectLinks(turn);
     const assets = await collectAssets(turn, options.captureImages);
     const details = collectDetails(turn, primaryRoot, expansion.elements).filter((item) => {
@@ -374,6 +396,7 @@ async function extractTurn(turn: HTMLElement, index: number, options: Extraction
     const messageId = messageRoot.dataset.messageId
       || messageRoot.getAttribute("data-message-id")
       || messageRoot.getAttribute("data-message-uuid")
+      || modernMessageId(turn)
       || null;
     return {
       id: messageId || turnId || `dom-${index + 1}`,
@@ -461,6 +484,8 @@ async function scanDom(options: ExtractionOptions): Promise<{ messages: Conversa
   const root = getScrollRoot(initial[0]);
   const originalTop = root.scrollTop;
   const messages = new Map<string, ConversationMessage>();
+  const positions = new Map<string, number>();
+  const reverse = getComputedStyle(root).flexDirection === "column-reverse";
   let expanded = 0;
   let maxObservedTurns = initial.length;
 
@@ -469,7 +494,10 @@ async function scanDom(options: ExtractionOptions): Promise<{ messages: Conversa
     maxObservedTurns = Math.max(maxObservedTurns, current.length);
     for (let i = 0; i < current.length; i += 1) {
       const turn = current[i];
-      const key = turn.dataset.turnId || turn.getAttribute("data-turn-id") || turn.dataset.testid || `${turnIndex(turn, i)}`;
+      const key = modernMessageId(turn) || turn.getAttribute("data-chatgpt-search-unit-key") || turn.dataset.turnId || turn.getAttribute("data-turn-id") || turn.dataset.testid || `${turnIndex(turn, i)}`;
+      if (turn.matches(UNIT_SELECTOR) || turn.matches(LIST_SELECTOR)) {
+        positions.set(key, turn.getBoundingClientRect().top + root.scrollTop);
+      }
       if (messages.has(key)) continue;
       const message = await extractTurn(turn, i, options);
       if (!message) continue;
@@ -482,7 +510,7 @@ async function scanDom(options: ExtractionOptions): Promise<{ messages: Conversa
   try {
     await harvest();
     if (options.loadAll) {
-      root.scrollTo({ top: 0, behavior: "instant" });
+      root.scrollTo({ top: reverse ? -root.scrollHeight : 0, behavior: "instant" });
       await sleep(120);
       await harvest();
       let stablePasses = 0;
@@ -493,11 +521,11 @@ async function scanDom(options: ExtractionOptions): Promise<{ messages: Conversa
         const maxTop = Math.max(0, height - root.clientHeight);
         const step = Math.max(420, Math.floor(Math.max(root.clientHeight, 700) * 0.65));
         for (let top = 0; top <= maxTop; top += step) {
-          root.scrollTo({ top, behavior: "instant" });
+          root.scrollTo({ top: reverse ? top - maxTop : top, behavior: "instant" });
           await sleep(70);
           await harvest();
         }
-        root.scrollTo({ top: root.scrollHeight, behavior: "instant" });
+        root.scrollTo({ top: reverse ? 0 : root.scrollHeight, behavior: "instant" });
         await sleep(120);
         await harvest();
         const unchanged = messages.size === previousCount && Math.abs(root.scrollHeight - previousHeight) < 8;
@@ -510,7 +538,10 @@ async function scanDom(options: ExtractionOptions): Promise<{ messages: Conversa
     root.scrollTo({ top: originalTop, behavior: "instant" });
   }
 
-  const output = Array.from(messages.values()).sort((a, b) => a.index - b.index);
+  const output = Array.from(messages.entries()).sort(([ka, a], [kb, b]) => {
+    const pa = positions.get(ka), pb = positions.get(kb);
+    return pa !== undefined && pb !== undefined && pa !== pb ? pa - pb : a.index - b.index;
+  }).map(([, message], index) => ({ ...message, index: index + 1 }));
   return { messages: output, expected: maxObservedTurns, expanded };
 }
 
@@ -544,7 +575,7 @@ export async function extractConversation(options: ExtractionOptions): Promise<C
 
   return {
     schemaVersion: "1.1",
-    generator: { name: "ChatGPT Conversation Exporter", version: "1.0.1" },
+    generator: { name: "ChatGPT Conversation Exporter", version: "1.0.2" },
     conversation: {
       title: metadata?.title || pageTitle(),
       url: location.href,

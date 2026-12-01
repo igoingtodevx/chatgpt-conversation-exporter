@@ -2,7 +2,7 @@
 
 A local-first Chromium extension for exporting the **current visible ChatGPT conversation branch** into formats that work well for both humans and AI agents.
 
-**Current version: v1.0.1.** The v1.0 release gate was accepted against a frozen real-world ChatGPT fixture; v1.0.1 adds a metadata-only recovery path after a real ChatGPT DOM compatibility break. See [Validation](docs/VALIDATION.md) and the [Changelog](CHANGELOG.md).
+**Current version: v1.0.2.** The v1.0 release gate was accepted against a frozen real-world ChatGPT fixture; v1.0.1 added a metadata-only recovery path; v1.0.2 supports the newer list and signed-in transcript layouts. See [Validation](docs/VALIDATION.md) and the [Changelog](CHANGELOG.md).
 
 ## Why this exists
 
@@ -92,7 +92,7 @@ Then either:
 3. choose **Load unpacked**;
 4. select the generated `dist/` directory.
 
-Or unzip `release/chatgpt-conversation-exporter-v1.0.1.zip` and load that directory.
+Or unzip `release/chatgpt-conversation-exporter-v1.0.2.zip` and load that directory.
 
 ## Usage
 

@@ -2,6 +2,17 @@
 
 All notable changes to ChatGPT Conversation Exporter are documented here.
 
+## 1.0.2 — 2026-12-01
+
+### Fixed
+
+- Recognize newer role-tagged transcript lists and signed-in search-unit wrappers without requiring the private metadata endpoint.
+- Preserve short prompts wrapped in message bubbles and remove message attribution/action UI.
+- Use modern message IDs for hybrid recovery and negative scroll offsets for column-reverse timelines.
+- Added synthetic regression fixtures for both newer layouts, the legacy layout, metadata merging, empty pages and reverse scrolling.
+
+The new selectors are based on publicly documented live ChatGPT layouts. Authenticated browser acceptance testing is still pending.
+
 ## 1.0.1 — 2026-09-23
 
 ### Fixed
